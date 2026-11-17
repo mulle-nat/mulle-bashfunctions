@@ -602,22 +602,27 @@ logging_initialize_color()
 
    if [ -z "${NO_COLOR:-}" -a "${MULLE_NO_COLOR:-}" != 'YES' ] && { [ ! -f /dev/stderr ] || [ "${MULLE_COLOR:-}" = 'YES' ] ; }
    then
-      C_RESET=$'\033'"[0m"
+      #
+      # Soft reset: only undo the attributes we actually set (bold/faint,
+      # underline, foreground). A full SGR 0 also clears the background and
+      # reverse video, which makes log lines look stark inside a TUI.
+      #
+      C_RESET=$'\033'"[22;24;39m"
 
       # Useable Foreground colours, for black/white white/black
-      C_RED=$'\033'"[0;31m"     C_GREEN=$'\033'"[0;32m"
-      C_BLUE=$'\033'"[0;34m"    C_MAGENTA=$'\033'"[0;35m"
-      C_CYAN=$'\033'"[0;36m"
+      C_RED=$'\033'"[31m"     C_GREEN=$'\033'"[32m"
+      C_BLUE=$'\033'"[34m"    C_MAGENTA=$'\033'"[35m"
+      C_CYAN=$'\033'"[36m"
 
-      C_BR_RED=$'\033'"[0;91m"
-      C_BR_GREEN=$'\033'"[0;92m"
-      C_BR_BLUE=$'\033'"[0;94m"
-      C_BR_CYAN=$'\033'"[0;96m"
-      C_BR_MAGENTA=$'\033'"[0;95m"
+      C_BR_RED=$'\033'"[91m"
+      C_BR_GREEN=$'\033'"[92m"
+      C_BR_BLUE=$'\033'"[94m"
+      C_BR_CYAN=$'\033'"[96m"
+      C_BR_MAGENTA=$'\033'"[95m"
       C_BOLD=$'\033'"[1m"
       C_FAINT=$'\033'"[2m"
       C_UNDERLINE=$'\033'"[4m"
-      C_SPECIAL_BLUE=$'\033'"[38;5;39;40m"
+      C_SPECIAL_BLUE=$'\033'"[38;5;39m"
 
       if [ "${MULLE_LOGGING_TRAP:-}" != 'NO' ]
       then

@@ -1,6 +1,7 @@
 ### 6.9.2
 
 * improve startup time
+* use a soft SGR reset (`22;24;39`) instead of `0` so log output preserves a TUI's background and reverse video
 
 
 feature: add `MULLE_COLOR` override and speed up string expansion
