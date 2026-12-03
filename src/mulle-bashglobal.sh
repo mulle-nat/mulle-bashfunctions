@@ -184,9 +184,19 @@ then
       MULLE_HOSTNAME="${MULLE_HOSTNAME:-`grep -E -v '^#' "/etc/hostname" 2> /dev/null`}"
       MULLE_HOSTNAME="${MULLE_HOSTNAME:-nautilus}"
 
+      #
+      # MULLE_HOSTNAME is used as a scope identifier and directory name.
+      # A domain part is volatile (DHCP, mail, VPN) and would silently move
+      # the per-host state, so strip it from the auto-detected name.
+      # An explicitly set MULLE_HOSTNAME is left untouched.
+      #
       case "${MULLE_HOSTNAME}" in
          \.*)
             MULLE_HOSTNAME="_${MULLE_HOSTNAME}"
+         ;;
+
+         *.*)
+            MULLE_HOSTNAME="${MULLE_HOSTNAME%%.*}"
          ;;
       esac
    fi

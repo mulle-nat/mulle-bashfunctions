@@ -153,6 +153,10 @@ then
          \.*)
             MULLE_HOSTNAME="_${MULLE_HOSTNAME}"
          ;;
+
+         *.*)
+            MULLE_HOSTNAME="${MULLE_HOSTNAME%%.*}"
+         ;;
       esac
    fi
 

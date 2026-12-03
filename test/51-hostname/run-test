@@ -1,0 +1,70 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="${MULLE_BASHFUNCTIONS_LIBEXEC_DIR:-`mulle-bashfunctions libexec-dir`}" || exit 1
+
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+expect_hostname()
+{
+   local measured="$1"
+   local expected="$2"
+
+   if [ "${measured}" != "${expected}" ]
+   then
+      echo "Got \"${measured}\". Expected: \"${expected}\"" >&2
+      exit 1
+   fi
+}
+
+
+test_detected_hostname_is_short()
+{
+   (
+      unset MULLE_HOSTNAME
+      unset MULLE_BASHGLOBAL_SH
+      HOSTNAME="peschel.mulle-kybernetik.de"
+      . "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashglobal.sh" || exit 1
+      expect_hostname "${MULLE_HOSTNAME}" "peschel"
+   ) || exit 1
+}
+
+
+test_undotted_hostname_is_kept()
+{
+   (
+      unset MULLE_HOSTNAME
+      unset MULLE_BASHGLOBAL_SH
+      HOSTNAME="peschel"
+      . "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashglobal.sh" || exit 1
+      expect_hostname "${MULLE_HOSTNAME}" "peschel"
+   ) || exit 1
+}
+
+
+test_explicit_hostname_is_kept()
+{
+   (
+      unset MULLE_BASHGLOBAL_SH
+      MULLE_HOSTNAME="peschel.mulle-kybernetik.de"
+      HOSTNAME="ignored.example.com"
+      . "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashglobal.sh" || exit 1
+      expect_hostname "${MULLE_HOSTNAME}" "peschel.mulle-kybernetik.de"
+   ) || exit 1
+}
+
+
+main()
+{
+   test_detected_hostname_is_short
+   test_undotted_hostname_is_kept
+   test_explicit_hostname_is_kept
+
+   echo "----- ALL PASSED -----"
+}
+
+main "$@"

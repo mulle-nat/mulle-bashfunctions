@@ -1,3 +1,8 @@
+### 6.9.3
+
+* auto-detected `MULLE_HOSTNAME` now drops the domain part (`peschel.mulle-kybernetik.de` becomes `peschel`), so a changed FQDN no longer moves the per-host env scope and var directory; an explicitly set `MULLE_HOSTNAME` is still used verbatim
+
+
 ### 6.9.2
 
 * improve startup time
