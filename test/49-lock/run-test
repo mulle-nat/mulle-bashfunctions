@@ -47,6 +47,33 @@ assert_contains()
 }
 
 
+modification_timestamp()
+{
+   if [ -f "${LOCK_FAKE_FILE:-/nonexistent}" ]
+   then
+      local count
+
+      IFS= read -r count < "${LOCK_FAKE_FILE}" || count=0
+      if [ "${count:-0}" -gt 0 ]
+      then
+         printf '%s\n' "$((count - 1))" > "${LOCK_FAKE_FILE}"
+         printf '%s\n' "$(( $(date +%s) - 100 ))"
+         return 0
+      fi
+   fi
+
+   case "${MULLE_UNAME}" in
+      darwin|*bsd|dragonfly)
+         stat -f "%m" "$1"
+      ;;
+
+      *)
+         stat --printf "%Y\n" "$1"
+      ;;
+   esac
+}
+
+
 test_pidfile_written()
 {
    local lockdir="${TMPDIR}/pid.lock"
@@ -65,6 +92,44 @@ test_pidfile_written()
    lock::release "${lockdir}"
    [ ! -e "${lockdir}/pid" ] || fail "pid file still present after release"
    [ ! -d "${lockdir}" ] || fail "lock dir still present after release"
+}
+
+
+test_ps_fallback_for_live_pid()
+{
+   local pid
+
+   pid="${MULLE_EXECUTABLE_PID:-${BASHPID:-$$}}"
+
+   (
+      kill()
+      {
+         return 1
+      }
+
+      lock::__pid_is_alive "${pid}"
+   ) || fail "ps fallback did not detect live pid ${pid}"
+}
+
+
+test_pid_not_alive_without_kill_or_ps()
+{
+   if (
+      kill()
+      {
+         return 1
+      }
+
+      ps()
+      {
+         return 1
+      }
+
+      lock::__pid_is_alive "$$"
+   )
+   then
+      fail "detected live pid without kill or ps"
+   fi
 }
 
 
@@ -202,6 +267,57 @@ test_live_owner_waits()
 }
 
 
+run_renewed_lock_test()
+{
+   local name="$1"
+   local fake_count="$2"
+   local lockdir="${TMPDIR}/${name}.lock"
+   local marker="${TMPDIR}/${name}.ready"
+   local holder_shell
+   local start
+   local end
+   local elapsed
+   local rc
+
+   make_holder_script "${lockdir}" "${marker}"
+
+   holder_shell="`command -v bash || command -v zsh`"
+   [ ! -z "${holder_shell}" ] || fail "need bash or zsh for holder process"
+
+   "${holder_shell}" "${HOLDER_SCRIPT}" "${lockdir}" "${marker}" &
+   HOLDER_PID="$!"
+
+   while [ ! -f "${marker}" ]
+   do
+      kill -0 "${HOLDER_PID}" 2>/dev/null || fail "holder process exited too early"
+      sleep 1
+   done
+
+   LOCK_FAKE_FILE="${TMPDIR}/${name}.fake"
+   printf '%s\n' "${fake_count}" > "${LOCK_FAKE_FILE}"
+   start="`date +%s`"
+   lock::acquire "${lockdir}" 15
+   rc=$?
+   rm -f "${LOCK_FAKE_FILE}"
+   end="`date +%s`"
+   elapsed=$((end - start))
+
+   assert_equal "${rc}" "1"
+   [ ${elapsed} -ge 1 ] || fail "renewed lock should have waited"
+
+   wait "${HOLDER_PID}" || fail "holder process failed"
+   HOLDER_PID=""
+
+   lock::release "${lockdir}"
+}
+
+
+test_restored_lock_after_bad_break()
+{
+   run_renewed_lock_test "restored" 2
+}
+
+
 cleanup()
 {
    if [ ! -z "${HOLDER_PID:-}" ]
@@ -224,11 +340,14 @@ main()
    trap cleanup EXIT
 
    test_pidfile_written
+   test_ps_fallback_for_live_pid
+   test_pid_not_alive_without_kill_or_ps
    test_dead_owner_breaks_immediately
    test_recursive_lock_fails
    test_lock_exekutor_success
    test_lock_exekutor_failure
    test_live_owner_waits
+   test_restored_lock_after_bad_break
 
    echo "All tests passed" >&2
 }

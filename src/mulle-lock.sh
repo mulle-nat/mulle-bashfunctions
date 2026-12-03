@@ -103,7 +103,17 @@ function lock::__pid_is_alive()
 
    [ "${1}" -eq 0 ] 2>/dev/null && return 1
 
-   kill -0 "${1}" 2>/dev/null
+   if kill -0 "${1}" 2>/dev/null
+   then
+      return 0
+   fi
+
+   if command -v ps >/dev/null 2>&1
+   then
+      ps -p "${1}" >/dev/null 2>&1 && return 0
+   fi
+
+   return 1
 }
 
 
@@ -119,6 +129,29 @@ function lock::__cleanup_lockdir()
 
    rm -f "${pidfile}" 2>/dev/null || :
    rmdir "${lockdir}" 2>/dev/null || :
+}
+
+
+function lock::__restore_lockdir()
+{
+   [ $# -eq 2 ] || _internal_fail "API error"
+
+   local stale_lockdir="$1"
+   local lockdir="$2"
+
+   if [ -e "${lockdir}" ]
+   then
+      lock::__cleanup_lockdir "${stale_lockdir}"
+      return 1
+   fi
+
+   if mv "${stale_lockdir}" "${lockdir}" 2>/dev/null
+   then
+      return 0
+   fi
+
+   lock::__cleanup_lockdir "${stale_lockdir}"
+   return 1
 }
 
 
@@ -148,6 +181,10 @@ function lock::acquire()
    local owner_pid
    local owner_state
    local current_pid
+   local now
+   local notified
+
+   notified='NO'
 
    lock::__current_pid
    current_pid="${RVAL}"
@@ -155,18 +192,18 @@ function lock::acquire()
    if mkdir "${lockdir}" 2>/dev/null
    then
      lock::__write_pidfile "${lockdir}"
-     log_debug "${current_pid} acquired lock \"${lockdir}\""
+     now="$(date '+%Y-%m-%d %H:%M:%S')"
+     log_debug "${now} ${current_pid} acquired lock \"${lockdir}\""
      return 0
    fi
-
-   log_fluff "${current_pid} waiting for lock \"${lockdir}\""
 
    while :
    do
      if mkdir "${lockdir}" 2>/dev/null
      then
         lock::__write_pidfile "${lockdir}"
-        log_verbose "${current_pid} acquired lock \"${lockdir}\" after waiting"
+        now="$(date '+%Y-%m-%d %H:%M:%S')"
+        log_verbose "${now} ${current_pid} acquired lock \"${lockdir}\" after waiting"
         return 1
      fi
 
@@ -174,6 +211,7 @@ function lock::acquire()
       [ -z "${creation_time}" ] && creation_time="$(date +%s)"
 
       current_time="$(date +%s)"
+      now="$(date '+%Y-%m-%d %H:%M:%S')"
       elapsed=$((current_time - creation_time))
 
       owner_pid=""
@@ -196,22 +234,45 @@ function lock::acquire()
 
       if [ "${owner_state}" = 'dead' ]
       then
-         stale_lockdir="${lockdir}.stale.${current_pid}.${current_time}"
-
-         if mv "${lockdir}" "${stale_lockdir}" 2>/dev/null
+         if lock::__read_pidfile "${lockdir}" &&
+            [ "${RVAL}" = "${owner_pid}" ] &&
+            ! lock::__pid_is_alive "${RVAL}"
          then
-            if mkdir "${lockdir}" 2>/dev/null
-            then
-               lock::__write_pidfile "${lockdir}"
-               lock::__cleanup_lockdir "${stale_lockdir}"
-               log_warning "${current_pid} broke dead-owner lock \"${lockdir}\" (pid ${owner_pid})"
-               return 3
-            fi
+            stale_lockdir="${lockdir}.stale.${current_pid}.${current_time}"
 
-            lock::__cleanup_lockdir "${stale_lockdir}"
-            sleep 1
-            continue
+            if mv "${lockdir}" "${stale_lockdir}" 2>/dev/null
+            then
+               if lock::__read_pidfile "${stale_lockdir}" &&
+                  [ "${RVAL}" = "${owner_pid}" ] &&
+                  ! lock::__pid_is_alive "${RVAL}"
+               then
+                  if mkdir "${lockdir}" 2>/dev/null
+                  then
+                     lock::__write_pidfile "${lockdir}"
+                     lock::__cleanup_lockdir "${stale_lockdir}"
+                     log_warning "${now} ${current_pid} broke dead-owner lock \"${lockdir}\" (${elapsed}s old, pid ${owner_pid} not alive)"
+                     return 3
+                  fi
+               else
+                  lock::__restore_lockdir "${stale_lockdir}" "${lockdir}"
+                  sleep 1
+                  continue
+               fi
+
+               lock::__cleanup_lockdir "${stale_lockdir}"
+            fi
          fi
+
+         sleep 1
+         continue
+      fi
+
+      if [ "${elapsed}" -ge "${stale_seconds}" ]
+      then
+         creation_time="$(modification_timestamp "${lockdir}")"
+         [ -z "${creation_time}" ] && creation_time="$(date +%s)"
+         current_time="$(date +%s)"
+         elapsed=$((current_time - creation_time))
       fi
 
       if [ "${elapsed}" -ge "${stale_seconds}" ]
@@ -224,6 +285,19 @@ function lock::acquire()
             continue
          fi
 
+         creation_time="$(modification_timestamp "${stale_lockdir}")"
+         [ -z "${creation_time}" ] && creation_time="${current_time}"
+         current_time="$(date +%s)"
+         age=$((current_time - creation_time))
+
+         if [ "${age}" -lt "${stale_seconds}" ]
+         then
+            log_info "${now} ${current_pid} lock \"${lockdir}\" was renewed (${age}s old), waiting"
+            lock::__restore_lockdir "${stale_lockdir}" "${lockdir}"
+            sleep 1
+            continue
+         fi
+
          if ! mkdir "${lockdir}" 2>/dev/null
          then
             lock::__cleanup_lockdir "${stale_lockdir}"
@@ -232,38 +306,36 @@ function lock::acquire()
          fi
 
          lock::__write_pidfile "${lockdir}"
-
-         creation_time="$(modification_timestamp "${stale_lockdir}")"
-         [ -z "${creation_time}" ] && creation_time="${current_time}"
-         current_time="$(date +%s)"
-         age=$((current_time - creation_time))
          lock::__cleanup_lockdir "${stale_lockdir}"
 
-         if [ "${age}" -ge "${stale_seconds}" ]
-         then
-            case "${owner_state}" in
-               alive)
-                  log_warning "${current_pid} broke stale lock \"${lockdir}\" (${age}s old, pid ${owner_pid} still alive)"
-               ;;
-               dead)
-                  log_warning "${current_pid} broke stale lock \"${lockdir}\" (${age}s old, pid ${owner_pid} not alive)"
-               ;;
-               *)
-                  log_warning "${current_pid} broke stale lock \"${lockdir}\" (${age}s old)"
-               ;;
-            esac
-            return 3
-         fi
-
-         log_fluff "${current_pid} lock wasn't stale (${age}s), retrying"
-         lock::__cleanup_lockdir "${lockdir}"
+         case "${owner_state}" in
+            alive)
+               log_warning "${now} ${current_pid} broke stale lock \"${lockdir}\" (${age}s old, pid ${owner_pid} still alive)"
+            ;;
+            dead)
+               log_warning "${now} ${current_pid} broke stale lock \"${lockdir}\" (${age}s old, pid ${owner_pid} not alive)"
+            ;;
+            *)
+               log_warning "${now} ${current_pid} broke stale lock \"${lockdir}\" (${age}s old)"
+            ;;
+         esac
+         return 3
       fi
 
-      if [ "${owner_state}" = 'alive' ]
+      if [ "${notified}" = 'NO' ]
       then
-         log_fluff "${current_pid} waiting for lock \"${lockdir}\" owned by pid ${owner_pid} (${elapsed}s elapsed)"
+         notified='YES'
+         if [ "${owner_state}" = 'alive' ]
+         then
+            log_info "${now} ${current_pid} waiting for contested lock \"${lockdir}\" (lock age ${elapsed}s, stale after ${stale_seconds}s, owner pid ${owner_pid})"
+         else
+            log_info "${now} ${current_pid} waiting for contested lock \"${lockdir}\" (lock age ${elapsed}s, stale after ${stale_seconds}s)"
+         fi
+      elif [ "${owner_state}" = 'alive' ]
+      then
+         log_fluff "${now} ${current_pid} waiting for lock \"${lockdir}\" owned by pid ${owner_pid} (lock age ${elapsed}s)"
       else
-         log_fluff "${current_pid} waiting for lock \"${lockdir}\" (${elapsed}s elapsed)"
+         log_fluff "${now} ${current_pid} waiting for lock \"${lockdir}\" (lock age ${elapsed}s)"
       fi
       sleep 1
    done
@@ -279,10 +351,24 @@ function lock::release()
    log_entry "lock::release" "$@"
 
    local lockdir="$1"
+   local owner_pid
+   local current_pid
 
-   lock::__pidfile_path "${lockdir}"
-   rm -f "${RVAL}" 2>/dev/null || :
-   rmdir "${lockdir}" 2>/dev/null || log_debug "Lock \"${lockdir}\" already released"
+   if lock::__read_pidfile "${lockdir}"
+   then
+      owner_pid="${RVAL}"
+
+      lock::__current_pid
+      current_pid="${RVAL}"
+
+      if [ "${owner_pid}" != "${current_pid}" ]
+      then
+         log_debug "Lock \"${lockdir}\" is owned by pid ${owner_pid}, not releasing"
+         return 0
+      fi
+   fi
+
+   lock::__cleanup_lockdir "${lockdir}"
 }
 
 
