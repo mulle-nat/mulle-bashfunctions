@@ -1,7 +1,18 @@
 ### 6.9.3
 
-* auto-detected `MULLE_HOSTNAME` now drops the domain part (`peschel.mulle-kybernetik.de` becomes `peschel`), so a changed FQDN no longer moves the per-host env scope and var directory; an explicitly set `MULLE_HOSTNAME` is still used verbatim
 
+* auto-detected ``MULLE_HOSTNAME`` now uses only the short host name, so a changed FQDN no longer moves the per-host environment scope and variable directory
+* an explicitly set ``MULLE_HOSTNAME`` is still used verbatim, keeping manual overrides unaffected
+
+
+
+* lock::release now only removes a lock owned by the current process
+* `lock::__pid_is_alive` falls back to ps when kill -0 is unavailable or fails
+* breaking a dead-owner lock now re-verifies the owner pidfile and restores the lock if it was renewed in the meantime
+* lock diagnostics now include timestamps and clearer contested/stale-lock messages
+
+
+* change `C_RESET` to be less invasive, could affect coloring though
 
 ### 6.9.2
 
