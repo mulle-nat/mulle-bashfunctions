@@ -463,7 +463,7 @@ log_set_trace_level()
 #
 # some common fail log functions
 # caller failed on me in some bizarre fashion once
-# 8: #762 /home/src/srcM/MulleEOF/MulleEOUtil/.mulle/var/.env/bin/mulle-sourcetree mulle-sourcetree
+# 8: #762 ~/MulleEOF/MulleEOUtil/.mulle/var/.env/bin/mulle-sourcetree mulle-sourcetree
 # 9: #
 # 10: #
 # 11: #
